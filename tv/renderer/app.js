@@ -383,9 +383,8 @@ const App = {
     if (!Data.ready) return this.splash('Carregando sua lista…');
     const year = new Date().getFullYear();
 
-    view.append(this.hero(isLive));
-
-    const rows = h('div', { class: 'rows' });
+    // Sem destaque no topo: a tela ja comeca no "Continuar assistindo".
+    const rows = h('div', { class: 'rows rows-home' });
     view.append(rows);
 
     const cont = Watch.continueList();
@@ -443,73 +442,6 @@ const App = {
 
     // Alguns generos, filmes e series juntos, sorteados por dia para variar a tela inicial.
     for (const g of shuffle(Group.byGenre(null).slice(0, 14), daySeed()).slice(0, 6)) rows.append(row(g.title, g.items));
-  },
-
-  /** Destaque grande no topo, trocando a cada 12 segundos. */
-  hero(isLive) {
-    const recent = Date.now() - 60 * 86400000;
-    const pick = (kind, n, minRating) =>
-      Data.items[kind]
-        .filter((x) => x.added >= recent && x.rating >= minRating && x.poster)
-        .sort((a, b) => b.rating - a.rating)
-        .slice(0, n * 3);
-    let list = Trends.ready
-      ? shuffle(Trends.top(null, 'score', 12).filter((x) => x.backdrop || x.tmdb), daySeed()).slice(0, 8)
-      : shuffle([...pick('movie', 4, 6.5), ...pick('series', 3, 7)], daySeed()).slice(0, 7);
-    if (!list.length) list = shuffle(Data.items.movie.filter((x) => x.rating >= 7), daySeed()).slice(0, 6);
-
-    const bg = h('div', { class: 'hero-bg' });
-    const body = h('div', { class: 'hero-body' });
-    const dots = h('div', { class: 'hero-dots' });
-    const el = h('div', { class: 'hero' }, bg, h('div', { class: 'hero-shade' }), body, dots);
-    if (!list.length) return el;
-
-    let index = -1;
-    const show = async (i) => {
-      index = (i + list.length) % list.length;
-      const item = list[index];
-      dots.replaceChildren(...list.map((_, j) => h('button', { class: j === index ? 'on' : '', onclick: () => show(j) })));
-
-      let info = {};
-      try {
-        info = await Data.details(item);
-      } catch {}
-      if (!isLive() || list[index] !== item) return;
-
-      const img = h('img', { src: info.backdrop || item.backdrop || info.poster || item.poster, alt: '', class: info.backdrop || item.backdrop ? '' : 'blur' });
-      img.onload = () => {
-        img.classList.add('in');
-        [...bg.children].slice(0, -1).forEach((old) => setTimeout(() => old.remove(), 900));
-      };
-      bg.append(img);
-
-      const inList = Watch.inList(item.key);
-      // Na TV o foco pode estar num botao do destaque; ele continua no mesmo lugar ao trocar.
-      const focused = [...body.querySelectorAll('button')].findIndex((b) => b === document.activeElement || b.classList.contains('tv-focus'));
-      fill(body,
-        h('div', { class: 'hero-kind' }, item.kind === 'movie' ? 'FILME' : 'SÉRIE', h('span', {}, kindLabel(item))),
-        info.logo ? h('img', { class: 'hero-logo', src: info.logo, alt: item.name }) : h('h1', { class: 'hero-title' }, item.name),
-        metaLine([item.year, item.rating ? `★ ${item.rating.toFixed(1)}` : '', fmtDuration(info.duration), info.seasons ? `${info.seasons.filter((s) => s.num).length} temporada(s)` : ''], info.genre),
-        h('p', { class: 'hero-plot' }, info.plot || item.plot || ''),
-        h(
-          'div',
-          { class: 'actions' },
-          button('Assistir', 'play', () => (item.kind === 'movie' ? this.playMovie(item, info) : this.go('detail', { key: item.key })), 'primary'),
-          button('Mais informações', 'info', () => this.go('detail', { key: item.key })),
-          button(inList ? 'Na lista' : 'Minha lista', inList ? 'check' : 'plus', (e) => {
-            const on = Watch.toggleList(item.key);
-            e.currentTarget.replaceChildren(icon(on ? 'check' : 'plus'), h('span', {}, on ? 'Na lista' : 'Minha lista'));
-          })
-        )
-      );
-      const again = focused >= 0 && body.querySelectorAll('button')[focused];
-      if (again) typeof Focus !== 'undefined' ? Focus.focus(again, false) : again.focus({ preventScroll: true });
-    };
-    show(0);
-    this.timers.push(setInterval(() => document.hasFocus() && show(index + 1), 12000));
-    // Pre-carrega os detalhes do proximo destaque.
-    list.slice(1, 3).forEach((x) => Data.details(x).catch(() => {}));
-    return el;
   },
 
   /* ------------------------------------------------------- filmes / series */

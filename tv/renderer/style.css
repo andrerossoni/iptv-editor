@@ -423,33 +423,6 @@ a {
   color: #d0ced6;
 }
 
-.hero-dots {
-  position: absolute;
-  z-index: 2;
-  right: var(--gutter);
-  bottom: 5.5rem;
-  display: flex;
-  gap: 0.6rem;
-}
-
-.hero-dots button {
-  width: 0.9rem;
-  height: 0.9rem;
-  border-radius: 50%;
-  background: rgba(255, 255, 255, 0.35);
-  transition: transform 0.15s;
-}
-
-.hero-dots button:hover {
-  transform: scale(1.5);
-}
-
-.hero-dots button.on {
-  background: #fff;
-  width: 2.2rem;
-  border-radius: 99px;
-}
-
 /* ------------------------------------------------------------- fileiras */
 
 .rows {
@@ -457,8 +430,9 @@ a {
   z-index: 2;
 }
 
-.hero + .rows {
-  margin-top: -3.5rem;
+/* Inicio sem destaque: as fileiras comecam logo abaixo do menu. */
+.rows-home {
+  padding-top: 6.5rem;
 }
 
 .row {

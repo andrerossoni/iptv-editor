@@ -1,5 +1,71 @@
 /* Na TV nao ha mouse: o foco do controle faz o papel do "passar o mouse". */
 
+/* ------------------------------------------------ leveza (CPU/GPU da TV)
+   Desfoque atras dos botoes, sombras grandes e transicao de sombra obrigam a
+   TV a repintar tudo a cada passo do controle: era isso que engasgava.
+   Aqui so o transform anima (vai direto para a placa de video). */
+
+body.tv #topbar,
+body.tv #nav button,
+body.tv .icon-btn,
+body.tv .card-img,
+body.tv .episode,
+body.tv .ep-play {
+  transition: none;
+}
+
+body.tv .btn {
+  backdrop-filter: none;
+  background: rgba(110, 110, 125, 0.7);
+  transition: transform 0.12s ease-out;
+}
+
+body.tv .chip {
+  transition: transform 0.12s ease-out;
+}
+
+body.tv .card {
+  transition: transform 0.14s ease-out;
+}
+
+/* Sombra so no card em foco seria repintada a cada passo: na TV, sem sombra. */
+body.tv .card-img {
+  box-shadow: none;
+}
+
+/* Fundo borrado do detalhe (quando nao ha imagem larga): so escurece. */
+body.tv .detail-bg img.blur {
+  filter: brightness(0.4);
+  transform: none;
+}
+
+body.tv .detail-bg img {
+  transition: opacity 0.4s ease;
+}
+
+body.tv .hero-logo,
+body.tv .hero-title,
+body.tv .hero-plot,
+body.tv .detail-plot {
+  filter: none;
+  text-shadow: none;
+}
+
+/* O controle da Samsung tambem tem ponteiro: o "passar por cima" do mouse
+   nao pode deixar um segundo destaque na tela. */
+body.tv .card:hover:not(.tv-focus) {
+  transform: none;
+}
+
+body.tv .card:hover:not(.tv-focus) .card-img {
+  outline-color: transparent;
+}
+
+body.tv .btn:hover:not(.tv-focus),
+body.tv .chip:hover:not(.tv-focus) {
+  transform: none;
+}
+
 body.tv *:focus {
   outline: none;
 }
@@ -28,11 +94,6 @@ body.tv .btn.primary.tv-focus {
   box-shadow: 0 0 0 0.3rem rgba(255, 176, 32, 0.35);
 }
 
-body.tv .hero-dots button.tv-focus {
-  transform: scale(1.6);
-  background: var(--accent);
-}
-
 body.tv .card.tv-focus {
   transform: scale(1.09);
   z-index: 2;
@@ -40,7 +101,6 @@ body.tv .card.tv-focus {
 
 body.tv .card.tv-focus .card-img {
   outline-color: var(--accent);
-  box-shadow: 0 14px 34px rgba(0, 0, 0, 0.65);
 }
 
 body.tv .episode.tv-focus {

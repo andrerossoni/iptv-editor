@@ -36,7 +36,9 @@ const Focus = {
     App.render = (...args) => {
       const navigating = this.nextKey !== undefined;
       const active = document.activeElement;
-      const key = navigating ? this.nextKey : this.keyOf(active);
+      // Chegando no Inicio (abrir, aba, voltar): o foco vai sempre para o menu de cima.
+      const home = App.current?.name === 'home';
+      const key = navigating ? (home ? null : this.nextKey) : this.keyOf(active);
       this.nextKey = undefined;
       render(...args);
       // Redesenho por dados que chegaram (em alta, catalogo) com voce no menu de cima: o foco fica la.
@@ -61,8 +63,8 @@ const Focus = {
 
   visible(el) {
     if (!el.offsetParent && getComputedStyle(el).position !== 'fixed') return false;
-    // Setas das fileiras e pontinhos do destaque sao so para mouse (e sao recriados a toda hora).
-    if (el.disabled || el.closest('[hidden], .arrow, .hero-dots')) return false;
+    // Setas das fileiras sao so para mouse.
+    if (el.disabled || el.closest('[hidden], .arrow')) return false;
     const r = el.getBoundingClientRect();
     return r.width > 0 && r.height > 0;
   },
@@ -85,6 +87,12 @@ const Focus = {
     );
   },
 
+  /** Aba aberta no menu de cima. */
+  tab() {
+    const tab = document.querySelector('#nav button.on') || document.querySelector('#nav button');
+    return tab && this.visible(tab) ? tab : null;
+  },
+
   /** As telas montam conteudo aos poucos; tenta por ate 2 segundos. */
   settle(key) {
     let tries = 0;
@@ -92,13 +100,17 @@ const Focus = {
     const id = (this.settleId = (this.settleId || 0) + 1);
     const attempt = () => {
       if (Player.open_ || id !== this.settleId) return;
+      // Inicio: o foco fica no menu, nunca num card ou botao (a nao ser redesenho com voce num card).
+      // Vale tambem ao fechar o player: o menu so pode receber o foco depois que ele some.
+      if (!key && App.current?.name === 'home') {
+        const tab = this.tab();
+        if (tab) return this.focus(tab, false);
+      }
       const active = document.activeElement;
       if (active && active !== document.body && active.isConnected && this.visible(active) && !key && tries) return;
       const el = this.first(key);
       // Espera o conteudo da tela; o menu do topo so e a ultima opcao.
-      // Tela com destaque no topo: comeca no "Assistir" dele, que chega um pouco depois.
-      const heroPending = !key && document.querySelector('#view .hero') && !el?.closest('.hero') && tries < 15;
-      const inView = el?.closest('#view') && !heroPending;
+      const inView = el?.closest('#view');
       if (el && (key ? el.dataset.key === key || tries > 12 : inView || tries > 15)) return this.focus(el, false);
       if (++tries < 40) setTimeout(attempt, 100);
       else if (el) this.focus(el, false);
@@ -108,8 +120,12 @@ const Focus = {
 
   focus(el, smooth = true) {
     // Classe propria alem do :focus: o destaque aparece mesmo se a janela perder o foco.
-    document.querySelectorAll('.tv-focus').forEach((x) => x.classList.remove('tv-focus'));
-    el.classList.add('tv-focus');
+    if (this.focused !== el) {
+      this.focused?.classList.remove('tv-focus');
+      document.querySelectorAll('.tv-focus').forEach((x) => x !== el && x.classList.remove('tv-focus'));
+      el.classList.add('tv-focus');
+      this.focused = el;
+    }
     el.focus({ preventScroll: true });
     const behavior = smooth ? 'smooth' : 'auto';
 
@@ -122,20 +138,30 @@ const Focus = {
         track.scrollTo({ left: Math.max(0, left - track.clientWidth * 0.08), behavior });
       }
     }
-    if (el.closest('#topbar')) return;
-    // Destaque do topo: volta ao inicio da tela. Resto: mantem o item no terco de cima.
-    if (el.closest('.hero, .detail')) return scrollTo({ top: 0, behavior });
+    // Menu de cima e topo do detalhe: volta ao inicio da tela. Resto: mantem o item no terco de cima.
+    if (el.closest('#topbar, .detail')) return scrollY > 0 && scrollTo({ top: 0, behavior });
     const r = el.getBoundingClientRect();
     if (r.top < innerHeight * 0.22 || r.bottom > innerHeight * 0.92) scrollBy({ top: r.top - innerHeight * 0.3, behavior });
   },
 
   /** Vizinho mais proximo na direcao: distancia no eixo + desvio lateral (que pesa mais). */
-  move(dir) {
+  move(dir, smooth = true) {
     const cur = document.activeElement;
     if (!cur || cur === document.body || !this.visible(cur)) {
-      const el = this.first(null);
-      if (el) this.focus(el);
+      const el = App.current?.name === 'home' ? this.tab() : this.first(null);
+      if (el) this.focus(el, smooth);
       return;
+    }
+    // Dentro de uma fileira, para os lados e so o card vizinho: nada de medir a tela inteira.
+    if ((dir === 'left' || dir === 'right') && cur.parentElement?.classList.contains('track')) {
+      const sib = dir === 'right' ? cur.nextElementSibling : cur.previousElementSibling;
+      if (sib) return this.focus(sib, smooth);
+      if (dir === 'right') return;
+    }
+    // Descendo do menu: o primeiro item da tela (primeiro card da primeira fileira, botao principal).
+    if (dir === 'down' && cur.closest('#topbar')) {
+      const el = this.first(null);
+      if (el?.closest('#view')) return this.focus(el, smooth);
     }
     const a = cur.getBoundingClientRect();
     const horizontal = dir === 'left' || dir === 'right';
@@ -161,11 +187,8 @@ const Focus = {
       }
     }
     // Subindo do conteudo para o menu: cai na aba aberta, nao no botao que estiver mais perto na tela.
-    if (best?.closest('#nav') && !cur.closest('#topbar')) {
-      const tab = document.querySelector('#nav button.on');
-      if (tab && this.visible(tab)) best = tab;
-    }
-    if (best) this.focus(best);
+    if (best?.closest('#nav') && !cur.closest('#topbar')) best = this.tab() || best;
+    if (best) this.focus(best, smooth);
     else if (dir === 'up') scrollTo({ top: 0, behavior: 'smooth' });
   },
 
@@ -186,19 +209,20 @@ const Focus = {
       if (App.stack.length > 1) return App.back();
       // Sem tela para voltar: primeiro sobe para o menu de cima; de la, pergunta se quer sair.
       if (!document.activeElement?.closest('#topbar')) {
-        const tab = document.querySelector('#nav button.on') || document.querySelector('#nav button');
-        return this.focus(tab);
+        const tab = this.tab();
+        if (tab) return this.focus(tab);
       }
       return this.askExit();
     }
 
     // OK do controle: clica no que estiver em foco (campo de texto abre o teclado da TV).
+    // OK segurado nao clica de novo (abria a mesma tela duas vezes e travava).
     if ((e.key === 'Enter' || code === 13) && document.activeElement?.tagName !== 'INPUT') {
       const el = document.activeElement;
       if (el && el !== document.body) {
         e.preventDefault();
         e.stopPropagation();
-        el.click();
+        if (!e.repeat) el.click();
       }
       return;
     }
@@ -212,9 +236,10 @@ const Focus = {
     // Qualquer seta cancela a busca de foco pendente: quem manda e voce.
     this.settleId = (this.settleId || 0) + 1;
     const now = performance.now();
-    if (e.repeat && now - (this.lastMove || 0) < 70) return;
+    if (e.repeat && now - (this.lastMove || 0) < 90) return;
     this.lastMove = now;
-    this.move(dir);
+    // Seta segurada: rolagem seca. Animacao em cima de animacao e o que engasgava na TV.
+    this.move(dir, !e.repeat);
   },
 
   /* ------------------------------------------------------ sair do app */
