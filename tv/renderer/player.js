@@ -616,7 +616,9 @@ const Player = {
     this.el.classList.add('ui-on');
     clearTimeout(this.hideTimer);
     this.hideTimer = setTimeout(() => {
-      if (!this.video.paused && !this.ui.side.classList.contains('open') && !this.ccOpen && !this.ccFocus) this.el.classList.remove('ui-on');
+      // Antena: a imagem vem da TV e o player do app fica parado, mas o canal esta tocando.
+      const playing = this.session?.external ? true : !this.video.paused;
+      if (playing && !this.ui.side.classList.contains('open') && !this.ccOpen && !this.ccFocus) this.el.classList.remove('ui-on');
     }, 3200);
   },
 

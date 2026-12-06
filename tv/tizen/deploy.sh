@@ -2,7 +2,7 @@
 # Monta, assina e instala o app na TV.  Uso: sh tizen/deploy.sh [IP da TV]
 # Precisa do Tizen Studio em ~/tizen-studio e do perfil de certificado "IPTVCinema".
 set -e
-TV=${1:-192.168.1.12}
+TV=${1:-192.168.1.10}
 TIZEN=~/tizen-studio/tools/ide/bin/tizen
 SDB=~/tizen-studio/tools/sdb
 cd "$(dirname "$0")"
