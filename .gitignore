@@ -9,3 +9,4 @@ tv/node_modules/
 tv/dist/
 tv/tizen/build/
 *.wgt
+backups/

@@ -1402,9 +1402,52 @@ function chaveTitulo(nome, semAno) {
 /** Chaves do mais exigente para o mais solto; o primeiro nivel que casar vale. */
 function chavesDe(k, nome) {
   const exata = String(nome || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
-  const chaves = k === 'live' ? [exata, chaveCanal(nome)] : [exata, chaveTitulo(nome), chaveTitulo(nome, true)];
+  const chaves = k === 'live'
+    ? [exata, chaveCanal(nome), chaveCanalSolta(nome), chaveCanalSolta(nome).replace(/1$/, ''), chaveCanalSolta(nome, true)]
+    : [exata, chaveTitulo(nome), chaveTitulo(nome, true)];
   // nome so com letras nao latinas (grego, persa...) fica vazio: compara o nome cru
   return chaves.map((ch) => ch || String(nome || '').trim().toLowerCase());
+}
+
+/** Nomes que cada provedor escreve de um jeito: "TC Pipoca" = "Telecine Pipoca". */
+const APELIDOS = [
+  [/^tc /, 'telecine '], [/^h2$/, 'history 2'], [/\bbrazil\b/g, 'brasil'], [/^premiere 1$/, 'premiere clubes'],
+  [/^premiere$/, 'premiere clubes'], [/^investigation discovery$/, 'id'], [/^universal channel$/, 'universal tv'],
+  [/^usa network$/, 'usa'], [/^life time$/, 'lifetime'], [/^espn 1$/, 'espn'], [/^sportv 1$/, 'sportv'],
+  [/^id$/, 'discovery id'], [/^investigation discovery$/, 'discovery id'], [/^universal premium$/, 'universal premiere'],
+];
+
+/**
+ * Canal sem prefixo, apelido e espacos: "[24H] Bob Esponja", "TV Novo Tempo",
+ * "GLOBO NEWS" e "GloboNews" viram a mesma chave.
+ */
+function chaveCanalSolta(nome, maisSolta) {
+  let s = chaveCanal(String(nome || '').replace(/&/g, ' e ').replace(/^\s*\[\s*24\s*h?\s*\]\s*|^\s*24h\s+/i, ''));
+  for (const [de, para] of APELIDOS) s = s.replace(de, para);
+  s = s.replace(/^(tv|canal|rede)\s+(?=\S)/, '');
+  // ultimo nivel: sem artigo, sem "e" e sem o numero da parte ("Os Cavaleiros do Zodiaco" = "Cavaleiros do Zodiaco 1")
+  // e sem "Globo" na frente da afiliada ("Globo ES TV Gazeta Sul" = "ES TV Gazeta Sul")
+  if (maisSolta) s = s.replace(/^globo\s+(?=\S+\s)/, '').replace(/\b(os|as|o|a|the|e)\b/g, ' ').replace(/\s+\d+$/, '');
+  return s.replace(/\s+/g, '');
+}
+
+/** "ESPN FHD²" -> { q: 'fhd', n: 2 }; sem marca, versao 1. */
+function qualidadeDe(nome) {
+  const m = [...String(nome || '').matchAll(/\b(fhd|full\s*hd|uhd|4k|hd|sd|h\.?265|hevc)\b\s*([¹²³]|\b[23]\b)?/gi)].pop();
+  if (!m) return { q: '', n: 1 };
+  const q = m[1].toLowerCase().replace(/full\s*hd/, 'fhd').replace(/h\.?265|hevc/, 'h265').replace('4k', 'uhd');
+  return { q, n: { '²': 2, '³': 3, 2: 2, 3: 3 }[m[2]] || 1 };
+}
+
+/** Pasta de canal de fora ou legendado: so casa se nao houver a versao brasileira. */
+const DE_FORA = /portugal|estados unidos|united states|canada|espanha|italia|latinos|paraguai|uruguay|fran[cç]a|eleven|legendad|^\s*(lat|usl|ca|es|pt|it|cine y serie)\b|^\s*\[(ca|pt|es)\]|\bleg\b/i;
+const ADULTO = /adult|xxx|\+\s*18|onlyfans|privacy|brasileirinhas|hentai|club do desejo|er[oó]tic/i;
+
+/** "Filmes - Ação", "Filmes | Ação" e "Ação" viram "acao". */
+function chavePasta(nome) {
+  return String(nome || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase()
+    .replace(/[^a-z0-9+]+/g, ' ').replace(/\b(filmes?|series?|canais|canal|24|horas?|24h)\b/g, ' ')
+    .trim().split(/\s+/).map((w) => w.replace(/ais$/, 'al').replace(/oes$/, 'ao').replace(/s$/, '')).join(' ');
 }
 
 /** Quantos itens da foto continuam no catalogo novo com o mesmo id e o mesmo nome. */
@@ -1445,20 +1488,49 @@ function migrarProvedor(foto) {
       });
     }
 
+    const nomePastaNova = new Map(origCats[k].map((c) => [String(c.category_id), c.category_name || '']));
+    const novoPorId = new Map(novos.map((it) => [idOf(k, it), it]));
+    const nomeNovo = (nid) => { const it = novoPorId.get(nid); return it.name || it.title || ''; };
+    const pastaDoNovo = (nid) => nomePastaNova.get(String(novoPorId.get(nid).category_id ?? '')) || '';
+
+    // Canal: mesma qualidade (HD com HD, FHD com FHD) e a versao brasileira antes da de fora.
+    const nota = (nomeVelho, nid) => {
+      if (k !== 'live') return 0;
+      const a = qualidadeDe(nomeVelho), b = qualidadeDe(nomeNovo(nid));
+      return (a.q === b.q ? 4 : 0) + (a.n === b.n ? 2 : 0) - (DE_FORA.test(pastaDoNovo(nid)) || DE_FORA.test(nomeNovo(nid)) ? 10 : 0);
+    };
+
+    const pastaVelhaNome = new Map((foto.cats[k] || []).map(([cid, nome]) => [cid, nome]));
+    const catVelha = new Map(velhos.map(([id, , cat]) => [id, cat]));
     const usados = new Set();
     const par = new Map(); // id velho -> id novo
     for (let n = 0; n < niveis; n++) {
-      for (const [id, nome] of velhos) {
-        if (par.has(id)) continue;
+      // todos os pares possiveis deste nivel, do melhor para o pior: FHD pega FHD
+      // antes de o UHD antigo (sem UHD no provedor novo) ficar com ele
+      const pares = [];
+      const candsDe = new Map();
+      velhos.forEach(([id, nome], ordem) => {
+        if (par.has(id)) return;
         const ch = chavesDe(k, nome)[n];
-        const cands = ch && indice[n].get(ch);
-        if (!cands) continue;
-        // prefere um item ainda livre; versoes a mais do canal ficam com o canal
-        const livre = cands.find((c) => !usados.has(c));
-        if (!livre && k !== 'live') continue;
-        const alvo = livre || cands[0];
-        usados.add(alvo);
-        par.set(id, alvo);
+        let cands = ch && indice[n].get(ch);
+        if (!cands) return;
+        // canal brasileiro nunca vira um canal de fora (Portugal, EUA, legendado...)
+        if (k === 'live' && !DE_FORA.test(nome) && !DE_FORA.test(pastaVelhaNome.get(catVelha.get(id)) || '')) {
+          cands = cands.filter((c) => !DE_FORA.test(pastaDoNovo(c)) && !DE_FORA.test(nomeNovo(c)));
+        }
+        if (!cands.length) return;
+        candsDe.set(id, { nome, cands });
+        for (const c of cands) pares.push({ id, c, nota: nota(nome, c), ordem });
+      });
+      pares.sort((a, b) => b.nota - a.nota || a.ordem - b.ordem);
+      for (const p of pares) {
+        if (par.has(p.id) || usados.has(p.c)) continue;
+        usados.add(p.c);
+        par.set(p.id, p.c);
+      }
+      // canal sem versao livre fica com a mais parecida (versoes a mais do canal ficam com o canal)
+      if (k === 'live') for (const [id, { nome, cands }] of candsDe) {
+        if (!par.has(id)) par.set(id, cands.reduce((a, b) => (nota(nome, b) > nota(nome, a) ? b : a)));
       }
     }
 
@@ -1475,28 +1547,86 @@ function migrarProvedor(foto) {
       }
       levados++;
       if (novoItems[alvo]) continue; // outra versao do mesmo canal ja chegou
+      // nome trocado que leva a qualidade ("BANDNEWS TV FHD"): fica com a da versao nova
+      if (k === 'live' && o.n && separarQualidade(o.n).q && qualidadeDe(o.n).q !== qualidadeDe(nomeNovo(alvo)).q) {
+        const q = separarQualidade(nomeNovo(alvo)).q;
+        o.n = q ? `${separarQualidade(o.n).base} ${q}` : separarQualidade(o.n).base;
+      }
       if (Object.keys(o).length) novoItems[alvo] = o;
     }
 
-    // itens que so o provedor novo tem: vao para a sua pasta de mesmo nome, se houver
-    const pastaVelha = new Map();
-    for (const [cid, nome] of foto.cats[k] || []) {
-      const ch = chaveTitulo(nome);
-      if (ch && catById(k, cid) && !pastaVelha.has(ch)) pastaVelha.set(ch, cid);
+    // Versao que so o provedor novo tem (H265, 4K...) de um canal que achou par: segue o canal.
+    if (k === 'live') {
+      const irmao = new Map();
+      for (const nid of usados) {
+        const o = novoItems[nid];
+        const ch = chaveCanal(nomeNovo(nid));
+        if (o?.c && !irmao.has(ch)) irmao.set(ch, o);
+      }
+      for (const it of novos) {
+        const id = idOf(k, it);
+        if (novoItems[id] || usados.has(id)) continue;
+        const o = irmao.get(chaveCanal(it.name));
+        if (!o || DE_FORA.test(pastaDoNovo(id)) || DE_FORA.test(it.name)) continue;
+        const extra = { c: o.c };
+        if (o.h) extra.h = 1;
+        if (o.n) extra.n = `${separarQualidade(o.n).base} ${separarQualidade(it.name).q}`.trim();
+        novoItems[id] = extra;
+        usados.add(id);
+      }
     }
-    for (const c of catsOf(k)) {
-      const ch = chaveTitulo(c.name);
-      if (ch && !pastaVelha.has(ch)) pastaVelha.set(ch, c.id);
+
+    // Itens que so o provedor novo tem: a pasta vem da categoria deles no provedor.
+    const pastaAdulta = catsOf(k).find((c) => c.hidden && ADULTO.test(c.name))
+      || catsOf(k).find((c) => ADULTO.test(c.name))
+      || catsOf(k).find((c) => c.hidden && /ocult/i.test(c.name));
+    const visivel = (cid) => !!catById(k, cid) && !catById(k, cid).hidden;
+    // 1) adulto vai para a pasta adulta (oculta), nunca para uma pasta visivel
+    if (pastaAdulta) for (const [nid, o] of Object.entries(novoItems)) {
+      if (ADULTO.test(pastaDoNovo(nid)) && visivel(o.c)) o.c = pastaAdulta.id;
     }
-    const nomePastaNova = new Map(origCats[k].map((c) => [String(c.category_id), c.category_name]));
+    // 2) categoria com o mesmo nome de uma pasta sua; 3) voto firme dos itens que acharam par
+    const porNome = new Map();
+    for (const c of catsOf(k)) if (c.id !== UNCAT && chavePasta(c.name) && !porNome.has(chavePasta(c.name))) porNome.set(chavePasta(c.name), c.id);
+    // o voto leva a pasta e o oculto juntos: "24 horas" oculto nao vira "24 horas" visivel
+    const votos = new Map();
+    for (const [nid, o] of Object.entries(novoItems)) {
+      if (!o.c || o.c === UNCAT || !novoPorId.has(nid)) continue;
+      const orig = String(novoPorId.get(nid).category_id ?? '');
+      const voto = `${o.c}|${o.h ? 1 : ''}`;
+      if (!votos.has(orig)) votos.set(orig, new Map());
+      votos.get(orig).set(voto, (votos.get(orig).get(voto) || 0) + 1);
+    }
+    // pasta sua cujo nome aparece inteiro no da categoria nova ("Lançamentos" em "Lançamentos 2025")
+    const contida = (nome) => {
+      const ws = new Set(chavePasta(nome).split(' '));
+      const achou = [...porNome].filter(([ch]) => ch && ch.split(' ').every((w) => ws.has(w)));
+      return achou.length === 1 ? achou[0][1] : null;
+    };
+    const destino = new Map();
+    for (const c of origCats[k]) {
+      const cid = String(c.category_id);
+      let dest = null;
+      const v = [...(votos.get(cid) || [])].sort((a, b) => b[1] - a[1]);
+      const total = v.reduce((s, [, n]) => s + n, 0);
+      if (ADULTO.test(c.category_name)) dest = pastaAdulta ? { c: pastaAdulta.id } : null;
+      else if (porNome.has(chavePasta(c.category_name))) dest = { c: porNome.get(chavePasta(c.category_name)) };
+      else if (total >= 3 && v[0][1] / total >= 0.6) {
+        const [pc, h] = v[0][0].split('|');
+        dest = h ? { c: pc, h: 1 } : { c: pc };
+      } else if (contida(c.category_name)) dest = { c: contida(c.category_name) };
+      destino.set(cid, dest);
+    }
     let novosSoltos = 0;
     for (const it of novos) {
       const id = idOf(k, it);
       if (novoItems[id] || usados.has(id)) continue;
-      const cid = pastaVelha.get(chaveTitulo(nomePastaNova.get(String(it.category_id ?? ''))));
-      if (cid) novoItems[id] = { c: cid };
-      else novosSoltos++;
+      const dest = destino.get(String(it.category_id ?? ''));
+      novoItems[id] = dest ? { ...dest } : { c: UNCAT };
+      if (!dest) novosSoltos++;
     }
+    // Ao Vivo e a lista que voce montou na TV: canal sem par fica em "Sem pasta" oculta.
+    if (novosSoltos && !catById(k, UNCAT)) state.cats[k].push({ id: UNCAT, name: 'Sem pasta', hidden: k === 'live' });
 
     state.items[k] = novoItems;
     resumo[k] = { antes: velhos.length, levados, perdidos, novosSoltos };
@@ -1539,12 +1669,23 @@ function encaixarNovos() {
       const v = votos.get(orig);
       v.set(c, (v.get(c) || 0) + 1);
     }
+    // So com voto firme: poucos titulos repetidos nao arrastam uma categoria inteira.
+    const destino = new Map();
+    const nomePasta = new Map(origCats[k].map((c) => [String(c.category_id), c.category_name || '']));
+    for (const [orig, v] of votos) {
+      const ord = [...v].sort((a, b) => b[1] - a[1]);
+      const total = ord.reduce((s, [, x]) => s + x, 0);
+      const [dest, x] = ord[0];
+      if (total < 3 || x / total < 0.6) continue;
+      // adulto nunca entra numa pasta visivel
+      if (ADULTO.test(nomePasta.get(orig) || '') && !catById(k, dest)?.hidden) continue;
+      destino.set(orig, dest);
+    }
     for (const it of catalog[k]) {
       const id = idOf(k, it);
       const orig = String(it.category_id ?? '');
-      if (ov(k, id) || catById(k, orig) || !votos.has(orig)) continue;
-      const [dest] = [...votos.get(orig)].sort((a, b) => b[1] - a[1])[0];
-      patch(k, id, { c: dest });
+      if (ov(k, id) || catById(k, orig) || !destino.has(orig)) continue;
+      patch(k, id, { c: destino.get(orig) });
       n++;
     }
   }
@@ -1597,6 +1738,7 @@ async function sync(arquivo) {
     await idbSet('catalog', catalog);
     await idbSet('origCats', origCats);
     await idbSet('syncedAt', Date.now());
+    await idbSet('fonte', info.upstreamHost);
     await saveState().catch(() => {});
     await salvarFoto(catalog, origCats).catch((e) => prog.log('Aviso: não consegui guardar a foto do catálogo (' + e.message + ').'));
 
@@ -1914,7 +2056,13 @@ async function loadAll() {
   if (!state.opts) state.opts = { m3uSeries: false };
   for (const k of KINDS) { state.cats[k] ||= []; state.items[k] ||= {}; }
 
-  const cached = await idbGet('catalog');
+  // Catalogo guardado neste navegador, mas de outro provedor: nao serve mais. A
+  // troca usa a foto do servidor (/snap) para levar as suas edicoes.
+  let cached = await idbGet('catalog');
+  if (cached && (await idbGet('fonte')) !== info.upstreamHost) {
+    cached = null;
+    toast('O provedor mudou. Clique em ↻ Sincronizar para levar as suas edições para ele.', 9000);
+  }
   if (cached) {
     catalog = cached;
     origCats = (await idbGet('origCats')) || origCats;
@@ -1931,7 +2079,7 @@ async function loadAll() {
 
   aplicarSelMode();
   renderTabs(); renderCats(); renderList();
-  if (!cached) toast('Clique em ↻ Sincronizar para baixar a sua lista', 5000);
+  if (!cached && !KINDS.some((k) => Object.keys(state.items[k]).length)) toast('Clique em ↻ Sincronizar para baixar a sua lista', 5000);
 }
 
 /* ---------------------------------------------------------------- eventos */
