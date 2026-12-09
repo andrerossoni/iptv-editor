@@ -139,9 +139,10 @@ const Focus = {
       }
     }
     // Menu de cima e topo do detalhe: volta ao inicio da tela. Resto: mantem o item no terco de cima.
-    if (el.closest('#topbar, .detail')) return scrollY > 0 && scrollTo({ top: 0, behavior });
+    if (el.closest('#topbar, .detail')) return scrollY > 0 && scrollTo({ top: 0, behavior: 'auto' });
+    // Rolagem da tela inteira sem animacao: animar repinta todas as fileiras a cada quadro (era a "demorinha").
     const r = el.getBoundingClientRect();
-    if (r.top < innerHeight * 0.22 || r.bottom > innerHeight * 0.92) scrollBy({ top: r.top - innerHeight * 0.3, behavior });
+    if (r.top < innerHeight * 0.22 || r.bottom > innerHeight * 0.92) scrollBy({ top: r.top - innerHeight * 0.3, behavior: 'auto' });
   },
 
   /** Vizinho mais proximo na direcao: distancia no eixo + desvio lateral (que pesa mais). */
@@ -157,6 +158,25 @@ const Focus = {
       const sib = dir === 'right' ? cur.nextElementSibling : cur.previousElementSibling;
       if (sib) return this.focus(sib, smooth);
       if (dir === 'right') return;
+    }
+    // Entre fileiras: so mede os cards da fileira de cima/baixo (medir a tela toda pesa na TV).
+    if ((dir === 'up' || dir === 'down') && cur.parentElement?.classList.contains('track')) {
+      const sec = cur.closest('.row');
+      let next = sec;
+      do next = dir === 'down' ? this.nextRow(next) : this.prevRow(next);
+      while (next && !next.querySelector('.track .card'));
+      if (next) {
+        next._fill?.();
+        const x = cur.getBoundingClientRect().left;
+        let best = null;
+        let dist = Infinity;
+        for (const c of next.querySelectorAll('.track .card')) {
+          const d = Math.abs(c.getBoundingClientRect().left - x);
+          if (d < dist) (dist = d), (best = c);
+          else if (best) break;
+        }
+        if (best) return this.focus(best, smooth);
+      }
     }
     // Descendo do menu: o primeiro item da tela (primeiro card da primeira fileira, botao principal).
     if (dir === 'down' && cur.closest('#topbar')) {
@@ -190,6 +210,17 @@ const Focus = {
     if (best?.closest('#nav') && !cur.closest('#topbar')) best = this.tab() || best;
     if (best) this.focus(best, smooth);
     else if (dir === 'up') scrollTo({ top: 0, behavior: 'smooth' });
+  },
+
+  /** Fileira seguinte/anterior na ordem da tela (podem estar dentro de blocos, como o "Porque voce assistiu"). */
+  nextRow(sec) {
+    const all = [...document.querySelectorAll('#view .row')];
+    return all[all.indexOf(sec) + 1] || null;
+  },
+
+  prevRow(sec) {
+    const all = [...document.querySelectorAll('#view .row')];
+    return all[all.indexOf(sec) - 1] || null;
   },
 
   /* ------------------------------------------------------------ teclas */
@@ -236,6 +267,7 @@ const Focus = {
     // Qualquer seta cancela a busca de foco pendente: quem manda e voce.
     this.settleId = (this.settleId || 0) + 1;
     const now = performance.now();
+    window.lastKeyAt = now;
     if (e.repeat && now - (this.lastMove || 0) < 90) return;
     this.lastMove = now;
     // Seta segurada: rolagem seca. Animacao em cima de animacao e o que engasgava na TV.
@@ -265,6 +297,8 @@ const Focus = {
   /** No player: OK pausa, lados avancam, cima/baixo trocam de canal; Voltar sai. */
   playerKey(e, code) {
     const ui = Player.ui;
+    // Antes do poke: diz se os controles ja estavam na tela quando a tecla chegou.
+    const uiWasOn = Player.el.classList.contains('ui-on');
     const stop = () => {
       e.preventDefault();
       e.stopPropagation();
@@ -285,6 +319,8 @@ const Focus = {
         stop();
         if (Player.backOverlay()) break;
         if (ui.side.classList.contains('open')) ui.side.classList.remove('open');
+        // Controles na tela: Voltar so os esconde; com a tela limpa, sai do video.
+        else if (uiWasOn) Player.hideUi();
         else Player.close();
         break;
       case TV_KEYS.playPause:

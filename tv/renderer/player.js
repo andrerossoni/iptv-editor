@@ -72,7 +72,7 @@ const Player = {
       saved = JSON.parse(localStorage.getItem('player-volume'));
     } catch {}
     this.setVolume(saved?.volume ?? 1, !!saved?.muted, false);
-    this.ui.next.onclick = () => this.playNext();
+    this.ui.next.onclick = () => (this.learnCredits(), this.playNext());
     this.ui.channels.onclick = () => this.ui.side.classList.toggle('open');
 
     v.addEventListener('click', () => this.toggle());
@@ -148,6 +148,7 @@ const Player = {
     this.ui.sub.textContent = opts.sub || '';
     this.ui.error.classList.remove('on');
     this.ui.nextCard.classList.remove('on');
+    this.setBtnFocus(null);
     this.ui.next.hidden = !opts.next;
     this.ui.channels.hidden = !opts.channels;
     this.setupSubs(opts);
@@ -456,8 +457,15 @@ const Player = {
   backOverlay() {
     if (this.scrub) return this.cancelScrub(), true;
     if (this.ccOpen) return this.closeCcMenu(), true;
-    if (this.ccFocus) return this.setCcFocus(false), true;
+    if (this.ccFocus) return this.setBtnFocus(null), this.hideUi(), true;
+    if (this.ui.nextCard.classList.contains('on')) return this.ui.nextCard.querySelector('.p-nc-cancel').click(), true;
     return false;
+  },
+
+  /** Esconde os controles na hora (Voltar no controle), sem esperar o temporizador. */
+  hideUi() {
+    clearTimeout(this.hideTimer);
+    this.el.classList.remove('ui-on');
   },
 
   /* ------------------------------------------------------------ legendas */
@@ -566,11 +574,24 @@ const Player = {
     items[this.ccSel].scrollIntoView({ block: 'nearest' });
   },
 
-  /** No controle da TV: seta para baixo leva ao botao de legenda. */
+  /** Botoes que o controle da TV alcanca com a seta para baixo, na ordem da tela. */
+  tvBtns() {
+    return [this.ui.next, this.ui.cc].filter((b) => b && !b.hidden);
+  },
+
+  /** No controle da TV: seta para baixo leva aos botoes (proximo episodio, legenda). */
+  setBtnFocus(el) {
+    this.tvBtns().forEach((b) => b.classList.remove('tv-focus'));
+    this.ui.next?.classList.remove('tv-focus');
+    this.ccFocus = el || false;
+    if (el) {
+      el.classList.add('tv-focus');
+      this.poke();
+    }
+  },
+
   setCcFocus(on) {
-    this.ccFocus = on;
-    this.ui.cc?.classList.toggle('tv-focus', on);
-    if (on) this.poke();
+    this.setBtnFocus(on ? this.ui.cc : null);
   },
 
   /** Teclas do controle com legenda/pino em jogo. Devolve true se usou a tecla. */
@@ -587,18 +608,29 @@ const Player = {
       return true;
     }
     if (this.ccFocus) {
-      if (key === 'ok') this.openCcMenu();
-      else if (key === 'up') this.setCcFocus(false);
+      const btn = this.ccFocus;
+      if (key === 'ok') {
+        if (btn === this.ui.cc) this.openCcMenu();
+        else {
+          this.setBtnFocus(null);
+          btn.click();
+          return true;
+        }
+      } else if (key === 'up') this.setBtnFocus(null);
       else if (key === 'left' || key === 'right') {
-        this.setCcFocus(false);
-        return false;
+        const btns = this.tvBtns();
+        const to = btns[btns.indexOf(btn) + (key === 'right' ? 1 : -1)];
+        if (to) this.setBtnFocus(to);
       }
       this.poke();
       return true;
     }
-    if (key === 'down' && this.session?.kind !== 'live' && !this.ui.cc.hidden) {
-      this.setCcFocus(true);
-      return true;
+    if (key === 'down' && this.session?.kind !== 'live') {
+      const first = this.tvBtns()[0];
+      if (first) {
+        this.setBtnFocus(first);
+        return true;
+      }
     }
     return false;
   },
@@ -637,9 +669,9 @@ const Player = {
 
     if (Date.now() - this.saveTimer > 5000) this.saveNow();
 
-    // Faltando 25s, oferece o proximo episodio.
+    // Perto dos creditos, oferece o proximo episodio.
     const s = this.session;
-    if (s?.next && v.duration - v.currentTime < 25 && !this.ui.nextCard.classList.contains('on') && !s.nextDismissed) this.offerNext();
+    if (s?.next && v.duration - v.currentTime < this.creditsAt(s, v.duration) && !this.ui.nextCard.classList.contains('on') && !s.nextDismissed) this.offerNext();
   },
 
   onBuffer() {
@@ -683,6 +715,30 @@ const Player = {
       count.textContent = left;
       if (left <= 0) this.playNext();
     }, 1000);
+  },
+
+  /**
+   * Quanto antes do fim aparece o aviso do proximo episodio. O provedor nao diz
+   * onde comecam os creditos: vale o que a serie aprendeu com voce (apertou
+   * "Proximo episodio" antes do fim) ou, sem isso, uma regra pela duracao.
+   */
+  creditsAt(s, dur) {
+    const learned = s.series && store.get('credits', {})[s.series];
+    if (learned) return learned;
+    return dur <= 35 * 60 ? 45 : dur <= 70 * 60 ? 90 : 120;
+  },
+
+  /** Botao "Proximo episodio" antes do aviso: guarda quanto faltava para esta serie. */
+  learnCredits() {
+    const s = this.session;
+    const v = this.video;
+    if (!s?.series || !isFinite(v.duration) || this.ui.nextCard.classList.contains('on')) return;
+    const left = Math.round(v.duration - v.currentTime);
+    // Mais de 6 min do fim e pulo de episodio, nao credito.
+    if (left < 10 || left > 360) return;
+    const all = store.get('credits', {});
+    all[s.series] = left;
+    store.set('credits', all);
   },
 
   playNext() {

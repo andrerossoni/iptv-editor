@@ -20,9 +20,13 @@ const rowObserver = new IntersectionObserver(
 
 /* ------------------------------------------------------------ componentes */
 
+/** Capa do TMDB no tamanho do card (a lista traz 780 px; decodificar isso pesa na TV). */
+const smallPoster = (src) => String(src || '').replace(/(image\.tmdb\.org\/t\/p\/)(w\d+|original|w\d+_and_h\d+_bestv2)\//, '$1w342/');
+
 function posterImg(src, name) {
   const fallback = () => h('div', { class: 'card-fallback' }, name);
   if (!src) return fallback();
+  src = smallPoster(src);
   return h('img', {
     src,
     alt: '',
@@ -215,12 +219,29 @@ const App = {
 
   /** Adianta, com o app parado, as contas das abas Filmes e Series: a primeira visita ja abre rapido. */
   warm() {
-    const jobs = [() => Group.byGenre('movie'), () => Group.byGenre('series'), () => Recs.recentlyAdded('movie'), () => Recs.recentlyAdded('series')];
+    // Inclui as contas das telas de streaming (a primeira visita a cada uma era a mais lenta).
+    const kinds = [null, 'movie', 'series'];
+    const svcJobs = Streams.ready
+      ? [...SERVICES, OTHERS].flatMap((s) => kinds.flatMap((k) => [() => Streams.items(s.code, k), () => Group.genresIn(`svc:${s.code}:${k}`, Streams.items(s.code, k)), () => Recs.forYouIn(`svc:${s.code}:${k}`, Streams.items(s.code, k))]))
+      : [];
+    const jobs = [
+      () => Group.byGenre(null),
+      () => Group.byGenre('movie'),
+      () => Group.byGenre('series'),
+      () => Recs.recentlyAdded('movie'),
+      () => Recs.recentlyAdded('series'),
+      () => Recs.forYou(),
+      ...kinds.map((k) => () => Recs.forYouIn(`vod:${k}`, pool(k))),
+      ...(Streams.ready ? kinds.map((k) => () => Streams.allTrending(k, 50)) : []),
+      ...svcJobs,
+    ];
     const next = () => {
       const job = jobs.shift();
       if (!job) return;
+      // Uma conta por vez e so com o app parado: nao atrasa o controle remoto.
+      if (Player.open_ || performance.now() - (window.lastKeyAt || 0) < 400) return setTimeout(() => (jobs.unshift(job), next()), 400);
       job();
-      setTimeout(next, 300);
+      setTimeout(next, 120);
     };
     clearTimeout(this.warmTimer);
     this.warmTimer = setTimeout(next, 2500);
@@ -348,6 +369,7 @@ const App = {
       key: ep.key,
       startAt,
       subs: this.subsFor(series, info, ep),
+      series: series.key,
       next: next && { label: `T${next.season}:E${next.num} · ${next.title}`, play: () => this.playEpisode(series, info, next, true) },
       // Terminou o episodio: o "continuar assistindo" passa a apontar o proximo.
       onProgress: (pct) => {
