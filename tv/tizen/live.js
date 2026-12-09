@@ -982,7 +982,7 @@ const Live = {
       if (!Data.ready) return App.splash('Carregando sua lista…');
       const list = this.build();
       const asItem = (c) => ({ kind: 'live', key: c.key, name: `${c.num}   ${c.name}`, poster: c.logo, variants: c.variants, num: c.num, ch: c });
-      view.append(h('div', { class: 'page-head' }, h('h1', {}, 'Ao Vivo', h('span', { class: 'count' }, `${list.length} canais`))));
+      view.append(h('div', { class: 'page-head' }, h('h1', {}, 'TV ao vivo', h('span', { class: 'count' }, `${list.length} canais`))));
       const recent = [...new Set(Watch.history.map((x) => Data.byKey.get(x.key)).filter((x) => x?.kind === 'live').map((x) => this.find(x)).filter(Boolean))];
       if (recent.length) view.append(h('div', { class: 'rows' }, row('Vistos recentemente', recent.map(asItem), { noMore: true })));
       view.append(App.grid(list.map(asItem)));

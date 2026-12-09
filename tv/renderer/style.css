@@ -1549,3 +1549,65 @@ body.tv .p-cc-item.sel {
 #player:has(.p-shadow.on) .p-spinner {
   display: none;
 }
+
+/* ------------------------------------------------------- streamings */
+
+.svc-tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(calc(13rem * var(--scale)), 1fr));
+  gap: 0.9rem;
+  padding: 0 var(--gutter) 1.6rem;
+}
+
+.svc-tile {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: flex-end;
+  gap: 0.2rem;
+  min-height: 6.4rem;
+  padding: 0.9rem 1.1rem;
+  border-radius: var(--radius);
+  background: linear-gradient(135deg, rgba(10, 10, 13, 0.15) 0%, rgba(21, 21, 27, 0.9) 75%), var(--svc);
+  text-align: left;
+  overflow: hidden;
+  transition: transform 0.15s, box-shadow 0.15s;
+}
+
+.svc-tile img {
+  position: absolute;
+  top: 0.8rem;
+  right: 0.8rem;
+  width: 2.6rem;
+  height: 2.6rem;
+  border-radius: 0.5rem;
+}
+
+.svc-tile:hover,
+.svc-tile.tv-focus {
+  transform: scale(1.05);
+  box-shadow: 0 0 0 0.25rem var(--accent);
+}
+
+.svc-name {
+  font-size: 1.25rem;
+  font-weight: 700;
+}
+
+.svc-count {
+  font-size: 0.9rem;
+  color: var(--muted);
+}
+
+.svc-head h1 {
+  display: flex;
+  align-items: center;
+  gap: 0.8rem;
+}
+
+.svc-logo {
+  width: 2.6rem;
+  height: 2.6rem;
+  border-radius: 0.5rem;
+}

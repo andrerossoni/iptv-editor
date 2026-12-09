@@ -487,6 +487,27 @@ export default {
       return passthrough(env, '/xmltv.php', url);
     }
 
+    // --- streamings: o app da TV pede por aqui se a TV barrar o pedido direto --
+    // So repassa a resposta (sem ler nem montar nada), entao quase nao gasta CPU.
+    if (path === '/ext/jw' && request.method === 'POST') {
+      if (!playlistAuth(env, url)) return json({ ok: false }, 401);
+      const res = await fetch('https://apis.justwatch.com/graphql', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'user-agent': 'Mozilla/5.0' },
+        body: request.body,
+      });
+      return new Response(res.body, { status: res.status, headers: { 'content-type': 'application/json', 'access-control-allow-origin': '*' } });
+    }
+    if (path === '/ext/netflix') {
+      if (!playlistAuth(env, url)) return json({ ok: false }, 401);
+      const tipo = url.searchParams.get('tipo') === 'tv' ? '/tv' : '';
+      const res = await fetch(`https://www.netflix.com/tudum/top10/brazil${tipo}`, { headers: { 'user-agent': 'Mozilla/5.0' } });
+      return new Response(res.body, {
+        status: res.status,
+        headers: { 'content-type': 'text/html;charset=UTF-8', 'access-control-allow-origin': '*', 'cache-control': 'public, max-age=21600' },
+      });
+    }
+
     // --- video: sempre 302, o Worker nunca serve o video -------------------
     let m = path.match(/^\/(live|movie|series)\/([^/]+)\/([^/]+)\/(.+)$/);
     if (m) return redirectStream(env, m[1], decodeURIComponent(m[2]), decodeURIComponent(m[3]), m[4]);

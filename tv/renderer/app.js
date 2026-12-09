@@ -48,7 +48,6 @@ function card(item, opts = {}) {
       { class: 'card-img' },
       posterImg(item.poster, item.name),
       opts.rank ? h('div', { class: 'card-rank' }, opts.rank) : null,
-      !live && Providers.logo(item.prov) ? h('img', { class: 'card-prov', src: Providers.logo(item.prov), alt: Providers.name(item.prov), title: Providers.name(item.prov) }) : null,
       pct > 0.02 && pct < 0.97 ? h('div', { class: 'card-progress' }, h('i', { style: { width: `${pct * 100}%` } })) : null,
       Watch.inList(item.key) ? h('div', { class: 'card-badge' }, icon('check')) : null
     ),
@@ -125,7 +124,7 @@ function button(label, iconName, onClick, cls = '') {
 }
 
 /** O que aparece ao lado de FILME/SERIE: o servico de streaming ou, sem ele, o genero. */
-const kindLabel = (item) => Providers.name(item.prov) || item.genres?.[0] || '';
+const kindLabel = (item) => Providers.name(item.svcMain || item.prov) || item.genres?.[0] || '';
 
 function metaLine(parts, genre) {
   return [
@@ -194,17 +193,24 @@ const App = {
     }
     if (!Data.cfg.server) this.go('settings', { error: 'Informe o servidor da sua lista para começar.' }, true);
     // A TV deixa o app aberto por dias: ao voltar para ele, confere se o editor publicou de novo.
-    document.addEventListener('visibilitychange', () => document.hidden || Player.open_ || Data.recheck());
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden || Player.open_) return;
+      Data.recheck();
+      if (Data.ready) Streams.load(() => ['home', 'vod', 'svc'].includes(this.current?.name) && scrollY < 80 && this.render()).catch(() => {});
+    });
   },
 
   /** Em alta nos streamings: entra assim que chegar, sem atrapalhar quem ja esta rolando a tela. */
   loadTrends() {
     this.warm();
-    Trends.load(() => {
+    const redraw = () => {
       const name = this.current?.name;
-      if ((name === 'home' || name === 'movies' || name === 'series') && scrollY < 80) this.render();
+      if (['home', 'vod', 'svc'].includes(name) && scrollY < 80) this.render();
       this.warm();
-    });
+    };
+    Trends.load(redraw);
+    // O que cada streaming mostra hoje (Top 10, em alta, novidades): entra quando chegar.
+    Streams.load(redraw).catch((err) => console.warn('Streamings:', err.message));
   },
 
   /** Adianta, com o app parado, as contas das abas Filmes e Series: a primeira visita ja abre rapido. */
@@ -279,8 +285,10 @@ const App = {
     const isLive = () => token === this.token;
     const fn = {
       home: this.viewHome,
-      movies: () => this.viewBrowse('movie'),
-      series: () => this.viewBrowse('series'),
+      vod: this.viewVod,
+      svc: this.viewService,
+      movies: this.viewVod,
+      series: this.viewVod,
       live: this.viewLive,
       mylist: this.viewMyList,
       search: this.viewSearch,
@@ -403,12 +411,25 @@ const App = {
       );
     }
 
+    // 1) O que os streamings mostram hoje para todo mundo.
+    if (Streams.ready) {
+      const hot = Streams.allTrending(null, 50);
+      if (hot.length) rows.append(row('Em alta hoje nos streamings', hot.slice(0, 10).map((item, i) => ({ item, rank: i + 1 })), { noMore: true, top: true }));
+      const fresh = Streams.allFresh();
+      if (fresh.length >= 4) rows.append(row('Acabou de chegar nos streamings', fresh, { noMore: true }));
+      if (hot.length > 10) rows.append(row('Mais em alta', hot.slice(10), { noMore: true }));
+    } else if (Trends.ready) {
+      const top10 = Trends.top(null, 'score', 10);
+      rows.append(row('Top 10 de hoje nos streamings', top10.map((item, i) => ({ item, rank: i + 1 })), { noMore: true, top: true }));
+      const fresh = Trends.top(null, 'fresh');
+      if (fresh.length >= 4) rows.append(row('Lançamentos nos streamings', fresh, { noMore: true }));
+    }
+
+    // 2) O que combina com voce.
     const mine = Watch.mylist.map((k) => Data.byKey.get(k)).filter(Boolean);
     if (mine.length) rows.append(row('Minha lista', mine));
-
     const forYou = Recs.forYou();
     if (forYou.length) rows.append(row('Feito para você', forYou, { noMore: true }));
-
     // As linhas "Porque voce assistiu" dependem de detalhes/TMDB; entram quando chegarem.
     const because = h('div');
     rows.append(because);
@@ -417,84 +438,142 @@ const App = {
       for (const r of list) because.append(row(r.title, r.items, { noMore: true }));
     });
 
-    if (Trends.ready) {
-      const top10 = Trends.top(null, 'score', 10);
-      rows.append(row('Top 10 de hoje nos streamings', top10.map((item, i) => ({ item, rank: i + 1 })), { noMore: true, top: true }));
-      rows.append(row('Em alta agora', Trends.top(null, 'score', 50).slice(10), { noMore: true }));
-      const air = Trends.top('series', 'air');
-      if (air.length >= 4) rows.append(row('Séries com episódios novos', air, { noMore: true }));
-      const fresh = Trends.top(null, 'fresh');
-      if (fresh.length >= 4) rows.append(row('Lançamentos nos streamings', fresh, { noMore: true }));
-      rows.append(row('Filmes em alta', Trends.top('movie'), { noMore: true }));
-      rows.append(row('Séries em alta', Trends.top('series'), { noMore: true }));
-    } else {
-      const fresh = Recs.freshHits('movie');
-      if (fresh.length >= 6) rows.append(row('Novidades bem avaliadas', fresh, { noMore: true }));
-      rows.append(row('Séries com episódios novos', Recs.recentlyAdded('series'), { noMore: true }));
-    }
-    rows.append(row('Adicionados recentemente', Recs.recentlyAdded('movie'), { noMore: true }));
+    const liveRecent = Channels.recent();
+    if (liveRecent.length) rows.append(row('Seus canais', liveRecent, { noMore: true }));
 
     const top = Recs.topOfYear('movie', year);
     if (top.length >= 6) rows.append(row(`Os melhores filmes de ${year}`, top, { noMore: true }));
 
-    const liveRecent = Channels.recent();
-    if (liveRecent.length) rows.append(row('Seus canais', liveRecent, { noMore: true }));
-
-    // Alguns generos, filmes e series juntos, sorteados por dia para variar a tela inicial.
+    // 3) Alguns generos, filmes e series juntos, sorteados por dia para variar a tela inicial.
     for (const g of shuffle(Group.byGenre(null).slice(0, 14), daySeed()).slice(0, 6)) rows.append(row(g.title, g.items));
   },
 
-  /* ------------------------------------------------------- filmes / series */
+  /* ------------------------------------------------------ filmes e series */
 
-  viewBrowse(kind) {
-    const view = $('#view');
+  /** Tudo / Filmes / Series: a escolha vale para todas as telas de streaming. */
+  kindChips() {
+    const kind = store.get('vod-kind', 'all');
+    return {
+      kind: kind === 'all' ? null : kind,
+      label: kind === 'movie' ? 'Filmes' : kind === 'series' ? 'Séries' : 'Filmes e séries',
+      el: chips(
+        [
+          ['all', 'Tudo'],
+          ['movie', 'Filmes'],
+          ['series', 'Séries'],
+        ],
+        kind,
+        (v) => {
+          store.set('vod-kind', v);
+          this.render();
+        }
+      ),
+    };
+  },
+
+  /** Botao de cada streaming: o logo (quando o TMDB ja trouxe) ou o nome na cor do servico. */
+  serviceTile(s) {
+    const logo = s.tmdb && Providers.logo(s.tmdb);
+    const n = Streams.count(s.code);
+    return h(
+      'button',
+      { class: 'svc-tile', 'data-key': `svc:${s.code}`, style: { '--svc': s.color }, onclick: () => this.go('svc', { code: s.code }) },
+      logo ? h('img', { src: logo, alt: '' }) : null,
+      h('span', { class: 'svc-name' }, s.name),
+      h('span', { class: 'svc-count' }, `${n.toLocaleString('pt-BR')} títulos`)
+    );
+  },
+
+  viewVod(view, _p, isLive) {
     if (!Data.ready) return this.splash('Carregando sua lista…');
-    const modeKey = `mode:${kind}`;
-    let mode = store.get(modeKey, 'genre');
-    if (!['genre', 'added', 'year'].includes(mode)) mode = 'genre';
-    const label = kind === 'movie' ? 'Filmes' : 'Séries';
+    const { kind, label, el } = this.kindChips();
+    const services = [...SERVICES.filter((s) => Streams.count(s.code) > 0), OTHERS];
+    view.append(
+      h('div', { class: 'page-head' }, h('h1', {}, 'Filmes e Séries', h('span', { class: 'count' }, `${pool(kind).length.toLocaleString('pt-BR')} títulos`)), el),
+      h('div', { class: 'svc-tiles' }, services.map((s) => this.serviceTile(s)))
+    );
+    const rows = h('div', { class: 'rows' });
+    view.append(rows);
 
+    if (Streams.ready) {
+      const hot = Streams.allTrending(kind, 50);
+      if (hot.length) rows.append(row(`${label} em alta hoje`, hot.slice(0, 10).map((item, i) => ({ item, rank: i + 1 })), { noMore: true, top: true }));
+      const fresh = Streams.allFresh(80).filter((x) => !kind || x.item.kind === kind);
+      if (fresh.length >= 4) rows.append(row('Acabou de chegar nos streamings', fresh.slice(0, 40), { noMore: true }));
+      if (hot.length > 10) rows.append(row('Mais em alta', hot.slice(10), { noMore: true }));
+    }
+    const forYou = Recs.forYouIn(`vod:${kind}`, pool(kind));
+    if (forYou.length) rows.append(row('Para você', forYou, { noMore: true }));
+    const because = h('div');
+    rows.append(because);
+    Recs.becauseYouWatched().then((list) => {
+      if (!isLive()) return;
+      for (const r of list) {
+        const items = r.items.filter((x) => !kind || x.kind === kind);
+        if (items.length >= 4) because.append(row(r.title, items, { noMore: true }));
+      }
+    });
+    rows.append(row(kind === 'series' ? 'Atualizadas recentemente' : 'Adicionados recentemente', Recs.recentlyAdded(kind), { noMore: true }));
+    for (const g of Group.byGenre(kind)) rows.append(row(g.title, g.items, { count: true }));
+  },
+
+  /** Tela de um streaming: o Top 10 e as novidades de verdade dele, depois o que combina com voce. */
+  viewService(view, { code }, isLive) {
+    if (!Data.ready) return this.splash('Carregando sua lista…');
+    const s = Streams.svc(code) || OTHERS;
+    const { kind, el } = this.kindChips();
+    const all = Streams.items(code, kind);
+    const logo = s.tmdb && Providers.logo(s.tmdb);
     view.append(
       h(
         'div',
-        { class: 'page-head' },
-        h('h1', {}, label, h('span', { class: 'count' }, `${Data.items[kind].length.toLocaleString('pt-BR')} títulos`)),
-        chips(
-          [
-            ['genre', 'Destaques e gêneros'],
-            ['added', kind === 'series' ? 'Atualizadas' : 'Adicionados'],
-            ['year', 'Ano de lançamento'],
-          ],
-          mode,
-          (v) => {
-            store.set(modeKey, v);
-            this.render();
-          }
-        )
+        { class: 'page-head svc-head', style: { '--svc': s.color } },
+        h('h1', {}, logo ? h('img', { class: 'svc-logo', src: logo, alt: '' }) : null, s.name, h('span', { class: 'count' }, `${all.length.toLocaleString('pt-BR')} na sua lista`)),
+        el
       )
     );
     const rows = h('div', { class: 'rows' });
     view.append(rows);
-    if (mode === 'genre') {
-      if (Trends.ready) {
-        rows.append(row(`${label} em alta nos streamings`, Trends.top(kind, 'score', 60), { noMore: true }));
-        if (kind === 'series') {
-          const air = Trends.top('series', 'air');
-          if (air.length >= 4) rows.append(row('Com episódios novos', air, { noMore: true }));
-        }
-        const fresh = Trends.top(kind, 'fresh');
-        if (fresh.length >= 4) rows.append(row('Lançamentos nos streamings', fresh, { noMore: true }));
+    const kinds = kind ? [kind] : ['series', 'movie'];
+    const word = (k) => (k === 'movie' ? 'Filmes' : 'Séries');
+
+    if (code !== OTHERS.code) {
+      if (!Streams.ready) rows.append(h('p', { class: 'empty' }, 'Buscando o que está em alta neste streaming…'));
+      // Top 10: o oficial da Netflix (semana) ou o mais visto hoje no Brasil (JustWatch). Fora da lista = apagado.
+      for (const k of kinds) {
+        const top = Streams.top10(code, k);
+        if (top.length < 3) continue;
+        const title = code === 'nfx' && Streams.netflixOfficial ? `Top 10 ${word(k).toLowerCase()} da semana no Brasil` : `Top 10 ${word(k).toLowerCase()} hoje no Brasil`;
+        rows.append(row(title, top, { noMore: true, top: true }));
       }
-      rows.append(row(kind === 'series' ? 'Atualizadas recentemente' : 'Adicionados recentemente', Recs.recentlyAdded(kind), { noMore: true }));
+      const fresh = Streams.fresh(code, kind);
+      if (fresh.length >= 3) rows.append(row(`Novidades ${s.em} ${s.name}`, fresh, { noMore: true }));
+      const topKeys = new Set(kinds.flatMap((k) => Streams.top10(code, k).map((x) => x.item.key)));
+      const hot = Streams.trending(code, kind, 60).filter((x) => !topKeys.has(x.key));
+      if (hot.length >= 4) rows.append(row('Em alta agora', hot, { noMore: true }));
     }
-    const groups = mode === 'added' ? Group.byAdded(kind) : mode === 'year' ? Group.byYear(kind) : Group.byGenre(kind);
-    for (const g of groups) rows.append(row(g.title, g.items, { count: true }));
+
+    const forYou = Recs.forYouIn(`svc:${code}:${kind}`, all);
+    if (forYou.length >= 4) rows.append(row('Para você', forYou, { noMore: true }));
+    const because = h('div');
+    rows.append(because);
+    Recs.becauseYouWatched().then((list) => {
+      if (!isLive()) return;
+      for (const r of list) {
+        const items = r.items.filter((x) => (!kind || x.kind === kind) && Streams.isOn(x, code));
+        if (items.length >= 4) because.append(row(r.title, items, { noMore: true }));
+      }
+    });
+    if (code === OTHERS.code) rows.append(row('Adicionados recentemente', all.slice().sort((a, b) => b.added - a.added).slice(0, 40), { noMore: true }));
+    for (const g of Group.genresIn(`svc:${code}:${kind}`, all)) rows.append(row(g.title, g.items, { count: true }));
+    if (all.length) rows.append(row(`Tudo ${code === OTHERS.code ? 'fora dos streamings' : `${s.em} ${s.name}`}`, all, { count: true }));
+    else rows.append(h('p', { class: 'empty' }, 'Nada deste streaming na sua lista ainda.'));
   },
 
   viewLive(view) {
     if (!Data.ready) return this.splash('Carregando sua lista…');
     const list = Channels.build();
-    view.append(h('div', { class: 'page-head' }, h('h1', {}, 'Ao Vivo', h('span', { class: 'count' }, `${list.length} canais`))));
+    view.append(h('div', { class: 'page-head' }, h('h1', {}, 'TV ao vivo', h('span', { class: 'count' }, `${list.length} canais`))));
     const rows = h('div', { class: 'rows' });
     view.append(rows);
     const recent = Channels.recent();

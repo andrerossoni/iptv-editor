@@ -185,6 +185,7 @@ const Data = {
       this.byTitle.get(tk).push(it);
     }
     Trends.apply();
+    Streams.apply();
   },
 
   catName(item) {
@@ -634,7 +635,12 @@ const Recs = {
     return Memo.get(`foryou:${watchSig()}`, () => this.computeForYou());
   },
 
-  computeForYou() {
+  /** "Para voce" so dentro de uma lista (ex.: o que esta na Netflix). */
+  forYouIn(tag, list, n = 40) {
+    return Memo.get(`foryou:${tag}:${watchSig()}`, () => this.computeForYou(list, n));
+  },
+
+  computeForYou(candidates, n = 40) {
     const recent = this.recent().slice(0, 40);
     if (!recent.length) return [];
     const watched = this.watchedKeys();
@@ -647,7 +653,7 @@ const Recs = {
       kinds.set(h.item.kind, (kinds.get(h.item.kind) || 0) + w);
     });
     const total = [...kinds.values()].reduce((a, b) => a + b, 0);
-    return pool()
+    return (candidates || pool())
       .filter((x) => !watched.has(x.key) && x.genres.length)
       .map((x) => {
         let fit = 0;
@@ -656,7 +662,7 @@ const Recs = {
         return { x, s: (fit / total) * 6 * (0.4 + (kinds.get(x.kind) || 0) / total) + rank(x) / 3 };
       })
       .sort((a, b) => b.s - a.s)
-      .slice(0, 40)
+      .slice(0, n)
       .map((r) => r.x);
   },
 
@@ -701,6 +707,19 @@ const Group = {
   /** Uma fileira por genero, na ordem de GENRE_ORDER; cada uma com o que esta em alta primeiro. */
   byGenre(kind) {
     return Memo.get(`genre:${kind}`, () => this.computeGenre(kind));
+  },
+
+  /** Generos dentro de uma lista (ex.: o que esta na Netflix), mantendo a ordem dela. */
+  genresIn(tag, list, min = 6) {
+    return Memo.get(`genrein:${tag}`, () => {
+      const buckets = new Map();
+      for (const it of list) for (const g of it.genres) (buckets.get(g) || buckets.set(g, []).get(g)).push(it);
+      const order = (g) => (GENRE_ORDER.indexOf(g) + 1 || 99);
+      return [...buckets.entries()]
+        .filter(([, items]) => items.length >= min)
+        .sort((a, b) => order(a[0]) - order(b[0]) || b[1].length - a[1].length)
+        .map(([title, items]) => ({ title, items }));
+    });
   },
 
   computeGenre(kind) {
