@@ -7,6 +7,8 @@
 
 const TMDB_IMG = 'https://image.tmdb.org/t/p/';
 const tmdbImg = (p, size = 'w780') => (p ? (p.startsWith('http') ? p : TMDB_IMG + size + p) : '');
+/** Suba este numero para que todos os aparelhos joguem fora as copias salvas uma vez. */
+const CACHE_VERSION = 2;
 const firstOf = (v) => (Array.isArray(v) ? v.find(Boolean) : v) || '';
 
 const Data = {
@@ -34,35 +36,97 @@ const Data = {
   },
 
   /**
-   * Abre com a copia salva (instantaneo) e atualiza pela rede em seguida.
-   * A lista so muda quando o editor publica: antes de baixar ~15 MB, pergunta
-   * ao servidor a data da ultima publicacao (uma resposta minuscula). Mesma
-   * data, nada a baixar. Servidor antigo, sem essa resposta: baixa a cada 6h.
+   * Abre a lista sem mostrar nada velho. Antes de usar a copia salva, pergunta
+   * ao servidor a data da ultima publicacao (resposta minuscula):
+   *  - mesma data: abre na hora com a copia salva, sem baixar nada;
+   *  - data nova (editor publicou, trocou de provedor) ou copia de outro
+   *    servidor: baixa a lista nova antes de abrir — nunca aparece a antiga;
+   *  - sem resposta (sem internet): abre com a copia salva e avisa.
    */
   async load(onChange) {
     this.cfg = await native.getConfig();
     this.onChange = onChange;
-    const cached = await native.cacheGet('catalog');
-    if (cached) {
-      this.apply(cached);
-      this.pub = cached.pub || null;
-      onChange();
+    let cached = await native.cacheGet('catalog').catch(() => null);
+    // Versao nova do app ou copia de outro servidor/usuario: recomeca do zero.
+    if (store.get('cache-version', 0) !== CACHE_VERSION || (cached && cached.src && cached.src !== this.source())) {
+      await this.resetCaches();
+      cached = null;
+      store.set('cache-version', CACHE_VERSION);
     }
-    if (!this.cfg.server) return;
+    const show = (raw) => {
+      this.apply(raw);
+      this.pub = raw.pub || null;
+      onChange();
+    };
+    if (!this.cfg.server) {
+      if (cached) show(cached);
+      return;
+    }
+
+    const pub = await this.published(4000);
+    store.set('catalog-checked', Date.now());
+    if (cached && pub && pub === cached.pub) return show(cached);
+    if (cached && !pub) {
+      // Servidor nao respondeu a tempo: abre com a copia e tenta de novo por tras.
+      show(cached);
+      this.refresh(cached).catch(() => toast('Sem conexão com o servidor — mostrando a última cópia salva.'));
+      return;
+    }
     try {
-      await this.refresh(cached);
+      const raw = await this.download(pub, cached);
+      show(raw);
     } catch (err) {
       if (!cached) throw err;
+      show(cached);
       toast('Sem conexão com o servidor — mostrando a última cópia salva.');
     }
   },
 
+  /** De qual servidor e usuario veio a copia salva. */
+  source() {
+    return `${this.cfg.server || ''}|${this.cfg.user || ''}`;
+  },
+
+  /** Baixa a lista inteira e guarda; se o provedor mudou, joga fora o que era do antigo. */
+  async download(pub, cached) {
+    const raw = await this.fetchAll();
+    raw.pub = pub || null;
+    raw.src = this.source();
+    if (cached && this.otherProvider(raw, cached)) await this.resetCaches(['catalog']);
+    native.cacheSet('catalog', raw);
+    return raw;
+  },
+
+  /** Menos da metade dos filmes/canais em comum: e outro provedor, nao uma publicacao nova. */
+  otherProvider(raw, cached) {
+    // A copia em uso (sem a lista crua) vem de this.items, que guarda o mesmo codigo em id.
+    const idsOf = (list, kind) => (Array.isArray(list) ? list.map((x) => String(x.stream_id)) : (this.items[kind] || []).map((x) => x.id));
+    const share = (fresh, old) => {
+      if (!Array.isArray(fresh) || !fresh.length || !old.length) return 1;
+      const ids = new Set(old);
+      return fresh.filter((x) => ids.has(String(x.stream_id))).length / fresh.length;
+    };
+    return Math.min(share(raw.v, idsOf(cached.v, 'movie')), share(raw.l, idsOf(cached.l, 'live'))) < 0.5;
+  },
+
+  /**
+   * Apaga o que veio do servidor (lista, detalhes, programacao, estatisticas dos
+   * canais). Fica o historico, a Minha Lista e o cache do TMDB, que nao dependem
+   * do provedor.
+   */
+  async resetCaches(keep = []) {
+    const all = ['catalog', 'info-', 'epg-'].filter((p) => !keep.includes(p));
+    await native.cacheClear?.(all).catch(() => {});
+    this.infoCache.clear();
+    ['live-stats', 'catalog-checked'].forEach((k) => localStorage.removeItem(k));
+  },
+
   /** Data da ultima publicacao no editor (null se o servidor nao souber dizer). */
-  async published() {
+  async published(wait = 6000) {
     try {
       const ctl = new AbortController();
-      const timer = setTimeout(() => ctl.abort(), 6000);
-      const res = await fetch(this.apiUrl('get_publish_info'), { signal: ctl.signal });
+      const timer = setTimeout(() => ctl.abort(), wait);
+      const res = await fetch(this.apiUrl('get_publish_info'), { signal: ctl.signal, cache: 'no-store' });
       clearTimeout(timer);
       if (!res.ok) return null;
       const d = await res.json();
@@ -77,11 +141,9 @@ const Data = {
     const pub = await this.published();
     store.set('catalog-checked', Date.now());
     if (cached && (pub ? pub === cached.pub : Date.now() - (cached.at || 0) < 6 * 3600000)) return false;
-    const raw = await this.fetchAll();
-    raw.pub = pub;
-    this.pub = pub;
-    native.cacheSet('catalog', raw);
-    if (cached && this.signature(raw) === this.signature(cached)) return false;
+    const raw = await this.download(pub, cached);
+    this.pub = raw.pub;
+    if (cached?.v && this.signature(raw) === this.signature(cached)) return false;
     this.apply(raw);
     this.onChange?.();
     return true;

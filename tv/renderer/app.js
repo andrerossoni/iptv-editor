@@ -890,17 +890,11 @@ const App = {
             await native.setConfig({ server: server.value.trim().replace(/\/+$/, ''), user: user.value.trim(), pass: pass.value.trim() });
             location.reload();
           }, 'primary'),
-          button('Atualizar catálogo agora', null, async () => {
-            toast('Atualizando…');
-            try {
-              const raw = await Data.fetchAll();
-              raw.pub = Data.pub = await Data.published();
-              Data.apply(raw);
-              native.cacheSet('catalog', raw);
-              toast(`Pronto: ${Data.items.movie.length} filmes, ${Data.items.series.length} séries, ${Data.items.live.length} canais.`);
-            } catch (err) {
-              toast(`Falhou: ${err.message}`);
-            }
+          // Joga fora tudo o que veio do servidor e abre de novo, baixando a lista atual.
+          button('Recarregar a lista do zero', null, async () => {
+            toast('Limpando e baixando a lista…');
+            await Data.resetCaches();
+            location.reload();
           })
         ),
         Data.loadedAt ? h('p', { class: 'muted' }, `Catálogo baixado em ${new Date(Data.loadedAt).toLocaleString('pt-BR')}.`) : null,

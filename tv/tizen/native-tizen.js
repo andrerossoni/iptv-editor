@@ -57,6 +57,14 @@
       await idbSet(`cache:${name}`, JSON.stringify(data));
     },
 
+    /** Apaga as copias salvas cujo nome comeca com algum dos prefixos. */
+    async cacheClear(prefixes) {
+      const keys = (await idb('readonly', (s) => s.getAllKeys()).catch(() => [])) || [];
+      const gone = keys.filter((k) => typeof k === 'string' && prefixes.some((p) => k.startsWith(`cache:${p}`)));
+      // Uma transacao so; ela termina quando o ultimo pedido terminar.
+      if (gone.length) await idb('readwrite', (s) => gone.map((k) => s.delete(k)).pop()).catch(() => {});
+    },
+
     async tmdb(apiPath, ttl = TMDB_TTL) {
       const key = (readConfig().tmdbKey || '').trim();
       if (!key) return null;

@@ -70,6 +70,14 @@ function cacheSet(name, data) {
   fs.writeFileSync(path.join(cacheDir('data'), `${name}.json`), JSON.stringify(data));
 }
 
+/** Apaga as copias salvas cujo nome comeca com algum dos prefixos. */
+function cacheClear(prefixes) {
+  const dir = cacheDir('data');
+  for (const f of fs.readdirSync(dir)) {
+    if (prefixes.some((p) => f.startsWith(p))) fs.rmSync(path.join(dir, f), { force: true });
+  }
+}
+
 /* ------------------------------------------------------------------ TMDB */
 
 async function tmdb(apiPath, ttl = TMDB_TTL) {
@@ -138,6 +146,7 @@ ipcMain.handle('config:set', (_e, patch) => {
 });
 ipcMain.handle('cache:get', (_e, name) => cacheGet(name));
 ipcMain.handle('cache:set', (_e, name, data) => cacheSet(name, data));
+ipcMain.handle('cache:clear', (_e, prefixes) => cacheClear(prefixes));
 ipcMain.handle('tmdb', (_e, apiPath, ttl) => tmdb(apiPath, ttl));
 ipcMain.handle('open-external', (_e, url) => shell.openExternal(url));
 ipcMain.handle('window:fullscreen', (e) => {

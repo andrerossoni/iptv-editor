@@ -5,6 +5,7 @@ contextBridge.exposeInMainWorld('native', {
   setConfig: (patch) => ipcRenderer.invoke('config:set', patch),
   cacheGet: (name) => ipcRenderer.invoke('cache:get', name),
   cacheSet: (name, data) => ipcRenderer.invoke('cache:set', name, data),
+  cacheClear: (prefixes) => ipcRenderer.invoke('cache:clear', prefixes),
   tmdb: (apiPath, ttl) => ipcRenderer.invoke('tmdb', apiPath, ttl),
   openExternal: (url) => ipcRenderer.invoke('open-external', url),
   toggleFullscreen: () => ipcRenderer.invoke('window:fullscreen'),
