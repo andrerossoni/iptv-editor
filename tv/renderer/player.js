@@ -254,6 +254,8 @@ const Player = {
   close() {
     if (!this.open_) return;
     this.stop();
+    // Saiu do video: o progresso vai ja para o outro aparelho (sem esperar os 4 s).
+    Sync.run();
     this.session?.onClose?.();
     this.session = null;
     this.el.hidden = true;

@@ -186,10 +186,13 @@ const App = {
     this.splash('Carregando sua lista…');
     let first = true;
     try {
-      await Data.load(() => {
+      await Data.load(async () => {
         Channels.cleanup();
         if (first) {
           first = false;
+          // Mostra o "Continuar assistindo" ja com o que veio do outro aparelho
+          // (o ajudante responde em milissegundos; sem ele, segue em 1,5 s).
+          await Promise.race([Sync.first, new Promise((r) => setTimeout(r, 1500))]);
           this.go('home', {}, true);
           this.loadTrends();
         } else {

@@ -531,8 +531,10 @@ const Watch = {
   },
 
   /** O que aparece nas fileiras (progresso sozinho nao conta). */
+  /** O que as telas mostram: Minha Lista, historico e o quanto falta em cada titulo do "Continuar". */
   shape() {
-    return `${this.mylist.join()}|${this.history.map((h) => `${h.key}:${h.ep?.key || ''}`).join()}`;
+    const pct = (k) => Math.round(this.pct(k) * 100);
+    return `${this.mylist.join()}|${this.history.map((h) => `${h.key}:${h.ep?.key || ''}:${pct(h.key)}:${h.ep ? pct(h.ep.key) : ''}`).join()}`;
   },
 
   /** Recebe o resultado juntado; diz se a lista ou o historico mudaram. */
@@ -626,9 +628,30 @@ const Sync = {
     }
   },
 
+  /**
+   * Manda o estado na hora, sem esperar resposta (fechando o app ou indo para
+   * o fundo): o outro aparelho ja abre com o progresso certo.
+   */
+  flush() {
+    const base = this.base();
+    if (!base || (!window.TvVideo && !store.get('sync-seeded', false))) return;
+    clearTimeout(this.timer);
+    try {
+      fetch(`${base}/state`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ state: Watch.snapshot() }),
+        keepalive: true,
+      }).catch(() => {});
+    } catch {}
+  },
+
   init(onChange) {
     this.onChange = onChange;
-    this.run();
+    // A primeira conferida fica guardada: a tela inicial espera por ela um instante.
+    this.first = this.run();
+    document.addEventListener('visibilitychange', () => document.hidden && (Player.open_ && Player.saveNow(), this.flush()));
+    window.addEventListener('pagehide', () => (Player.open_ && Player.saveNow(), this.flush()));
     // Mudanca feita aqui ja vai na hora (soon); a conferida periodica so traz o que veio do outro aparelho.
     setInterval(() => document.hidden || this.run(), 120000);
     document.addEventListener('visibilitychange', () => document.hidden || this.run());
