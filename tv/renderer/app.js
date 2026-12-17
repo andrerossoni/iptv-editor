@@ -158,7 +158,13 @@ const App = {
     $('#back').onclick = () => this.back();
     window.addEventListener('scroll', () => $('#topbar').classList.toggle('solid', scrollY > 30), { passive: true });
 
+    // Esc em tela cheia so sai dela, como nos streamings (nao fecha o video nem volta de tela).
+    native.onFullscreen?.((on) => (this.fullscreen = on));
     window.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && this.fullscreen) {
+        e.preventDefault();
+        return native.toggleFullscreen();
+      }
       if (Player.open_) return Player.onKey(e);
       const typing = /INPUT|TEXTAREA/.test(document.activeElement?.tagName);
       if ((e.key === 'Escape' || (e.key === 'Backspace' && !typing)) && this.stack.length > 1) {

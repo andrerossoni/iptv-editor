@@ -9,5 +9,6 @@ contextBridge.exposeInMainWorld('native', {
   tmdb: (apiPath, ttl) => ipcRenderer.invoke('tmdb', apiPath, ttl),
   openExternal: (url) => ipcRenderer.invoke('open-external', url),
   toggleFullscreen: () => ipcRenderer.invoke('window:fullscreen'),
+  onFullscreen: (cb) => ipcRenderer.on('fullscreen', (_e, on) => cb(on)),
   quit: () => ipcRenderer.invoke('app:quit'),
 });

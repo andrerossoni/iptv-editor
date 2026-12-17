@@ -132,6 +132,18 @@ function createWindow() {
   }
   win.loadFile(path.join(__dirname, 'renderer', 'index.html'));
 
+  // Esc em tela cheia, como nos streamings: so sai da tela cheia (a pagina nem
+  // recebe a tecla, entao o player nao fecha e o app nao volta de tela).
+  // A pagina sabe se esta em tela cheia (para o Esc so sair dela).
+  win.on('enter-full-screen', () => win.webContents.send('fullscreen', true));
+  win.on('leave-full-screen', () => win.webContents.send('fullscreen', false));
+  win.webContents.on('before-input-event', (event, input) => {
+    if (input.type === 'keyDown' && input.key === 'Escape' && win.isFullScreen()) {
+      event.preventDefault();
+      win.setFullScreen(false);
+    }
+  });
+
   // Links externos (trailer, site do TMDB) abrem no navegador padrao.
   win.webContents.setWindowOpenHandler(({ url }) => {
     shell.openExternal(url);

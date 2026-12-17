@@ -51,7 +51,8 @@ const Player = {
 
     q('.p-back').onclick = () => this.close();
     this.ui.play.onclick = () => this.toggle();
-    this.ui.bigPlay.onclick = () => this.toggle();
+    // Tocando, o botao grande fica invisivel no meio da tela: clique ali vale como clique no video.
+    this.ui.bigPlay.onclick = (e) => (this.video.paused ? this.toggle() : this.clickVideo(e));
     q('.p-rw').onclick = () => this.seekBy(-10);
     q('.p-ff').onclick = () => this.seekBy(30);
     q('.p-fs').onclick = () => native.toggleFullscreen();
@@ -75,8 +76,12 @@ const Player = {
     this.ui.next.onclick = () => (this.learnCredits(), this.playNext());
     this.ui.channels.onclick = () => this.ui.side.classList.toggle('open');
 
-    v.addEventListener('click', () => this.toggle());
-    v.addEventListener('dblclick', () => native.toggleFullscreen());
+    v.addEventListener('click', (e) => this.clickVideo(e));
+    // Dois cliques: so a tela cheia (o primeiro clique ainda nao agiu).
+    v.addEventListener('dblclick', () => {
+      clearTimeout(this.clickTimer);
+      native.toggleFullscreen();
+    });
     v.addEventListener('play', () => this.syncPlay());
     v.addEventListener('pause', () => this.syncPlay());
     v.addEventListener('waiting', () => this.ui.spinner.classList.add('on'));
@@ -106,7 +111,13 @@ const Player = {
       v.currentTime = ratioAt(e) * v.duration;
     });
 
-    this.el.addEventListener('mousemove', () => this.poke());
+    // Mao parada no mouse nao traz os controles de volta logo depois de escondidos pelo clique.
+    this.el.addEventListener('mousemove', (e) => {
+      const h = this.hiddenAt;
+      if (h && Math.hypot(e.clientX - h.x, e.clientY - h.y) < 12) return;
+      this.hiddenAt = null;
+      this.poke();
+    });
     this.el.addEventListener('wheel', (e) => {
       if (this.ui.side.contains(e.target)) return;
       this.poke();
@@ -460,6 +471,24 @@ const Player = {
     if (this.ccFocus) return this.setBtnFocus(null), this.hideUi(), true;
     if (this.ui.nextCard.classList.contains('on')) return this.ui.nextCard.querySelector('.p-nc-cancel').click(), true;
     return false;
+  },
+
+  /**
+   * Clique no video, como nos streamings: com os controles na tela, o clique so
+   * os esconde; com a tela limpa (ou pausado), toca/pausa. Espera um instante
+   * para nao agir no primeiro clique de um duplo clique (tela cheia).
+   */
+  clickVideo(e) {
+    clearTimeout(this.clickTimer);
+    const at = { x: e.clientX, y: e.clientY };
+    this.clickTimer = setTimeout(() => {
+      if (this.el.classList.contains('ui-on') && !this.video.paused && !this.session?.external) {
+        this.hideUi();
+        this.hiddenAt = at;
+      } else {
+        this.toggle();
+      }
+    }, 220);
   },
 
   /** Esconde os controles na hora (Voltar no controle), sem esperar o temporizador. */
