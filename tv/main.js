@@ -111,7 +111,8 @@ function createWindow() {
   const area = screen.getPrimaryDisplay().workArea;
   const win = new BrowserWindow({
     ...(headless ? { width: 1920, height: 1080 } : area),
-    fullscreen: false,
+    // Nao usar "fullscreen: false": no macOS isso desliga o botao verde de tela cheia.
+    fullscreenable: true,
     show: false,
     paintWhenInitiallyHidden: true,
     backgroundColor: '#0a0a0d',
